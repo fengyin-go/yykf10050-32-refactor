@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.matching import apply_query, paginate
 from app.store import store
 
 
@@ -25,21 +26,22 @@ class BaseModuleService:
         page: int = 1,
         size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
-        rows = list(store.rows(self.MODULE))
-        for field, expected in (filters or {}).items():
-            if field in self.LIST_FIELDS:
-                rows = [
-                    row for row in rows
-                    if expected.casefold() in str(row.get(field, "")).casefold()
-                ]
-        if keyword and self.LIST_FIELDS:
-            field = self.LIST_FIELDS[0]
-            rows = [row for row in rows if keyword.casefold() in str(row.get(field, "")).casefold()]
-        if status:
-            rows = [row for row in rows if row.get("status") == status]
+        # 查询页与 CSV 共用 matching.apply_query 这一条旧版包含口径，
+        # 分页 / total 行为保持历史实现不变；未知筛选字段照旧忽略。
+        safe_filters = {
+            field: expected
+            for field, expected in (filters or {}).items()
+            if field in self.LIST_FIELDS
+        }
+        rows = apply_query(
+            store.rows(self.MODULE),
+            filters=safe_filters,
+            keyword=keyword,
+            status=status,
+            list_fields=self.LIST_FIELDS,
+        )
         total = len(rows)
-        start = (page - 1) * size
-        return rows[start:start + size], total
+        return paginate(rows, page, size), total
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
@@ -58,6 +60,11 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        # 登记载荷里的业务归属等扩展字段（如风险评估的关联合同）一并留存，
+        # 供跨模块交接与证据对照使用；列表/CSV 仍只渲染 LIST_FIELDS。
+        for key, value in values.items():
+            if key not in entry and key not in ("id", "status", "pending", "abnormal"):
+                entry[key] = value
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False

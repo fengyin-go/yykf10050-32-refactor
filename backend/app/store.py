@@ -38,9 +38,12 @@ class Store:
             token = self.active.set((db, module, records))
             try:
                 yield
+                # UPSERT：交接/对照件等仓外验收新增的命名空间可能没有种子行，
+                # 纯 UPDATE 会丢行；有种子的模块行为保持不变。
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules (name, records) VALUES (?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -62,6 +65,30 @@ class Store:
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
+
+    def append_rows(self, module: str, new_rows: list[dict]) -> list[dict]:
+        """向指定模块追加记录并持久化，返回追加后的全量列表。
+
+        若调用方正处于某个 :meth:`edit` 事务中，复用该事务连接写入目标
+        模块（跨模块生成的记录与外层事务一起提交），避免另开连接触发
+        ``BEGIN IMMEDIATE`` 写锁等待；否则自行开启一个事务。
+        """
+        encoded = lambda records: json.dumps(records, ensure_ascii=False)
+        active = self.active.get()
+        if active is not None:
+            db, _current, _records = active
+            records = self.read(db, module)
+            records.extend(new_rows)
+            db.execute(
+                "INSERT INTO modules (name, records) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                (module, encoded(records)),
+            )
+            return records
+        with self.edit(module):
+            records = self.rows(module)
+            records.extend(new_rows)
+            return records
 
     def find(self, module, entry_id):
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)

@@ -29,3 +29,15 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # S11 风险领用/接办的可选交接上下文：普通状态动作不使用这些字段。
+    risk_id: int | str | None = None
+    record_id: int | str | None = None
+    credential_id: str | None = None
+    evidence_id: str | None = None
+    clause_id: int | str | None = None
+    contract: str | None = None
+    operator: str | None = None
+    source: str | None = None
+    filters: dict[str, Any] | None = None
+    resume: bool | None = None
+    credential: dict[str, Any] | None = None
